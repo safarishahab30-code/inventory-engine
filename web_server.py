@@ -1,10 +1,11 @@
 import csv
 import io
 import logging
+import sqlite3
 import time
+from datetime import datetime, timezone
 from typing import List
-from inventory_core.models.category import Category  
-from inventory_core.models.product import Product
+
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm
@@ -19,6 +20,7 @@ from inventory_core.auth import (
     get_user_by_username,
 )
 from inventory_core.database import get_db
+from inventory_core.models.category import Category
 from inventory_core.models.product import Product
 from inventory_core.models.stock_movement import StockMovement
 from inventory_core.models.user import User
@@ -59,6 +61,49 @@ async def log_requests(request: Request, call_next):
 @app.get("/")
 def read_root():
     return {"message": "سیستم انبارداری آنلاین فعال است."}
+
+
+# --- توابع کمکی برای تطبیق خروجی با ProductResponse Pydantic ---
+def _attach_product_response_fields(product: Product, db: Session) -> dict:
+    """تبدیل ایمن شیء Product به دیکشنری سازگار با ProductResponse و هندل کردن مقادیر None محصولات قدیمی دیتابیس"""
+    cat_name = "General"
+    cat_id = getattr(product, "category_id", None)
+    if cat_id:
+        cat = db.query(Category).filter(Category.id == cat_id).first()
+        if cat and cat.name:
+            cat_name = cat.name
+
+    created_at = getattr(product, "created_at", None)
+    if not created_at:
+        created_at = datetime.now(timezone.utc)
+
+    # ایمن‌سازی فیلدهایی که ممکن است در دیتابیس None باشند:
+    price_val = getattr(product, "price", 0.0) or 0.0
+    selling_price_val = getattr(product, "selling_price", None)
+    if selling_price_val is None:
+        selling_price_val = price_val
+
+    min_stock_val = getattr(product, "min_stock", None)
+    if min_stock_val is None:
+        min_stock_val = 0
+
+    unit_val = getattr(product, "unit", None)
+    if not unit_val:
+        unit_val = "عدد"
+
+    return {
+        "id": product.id,
+        "name": product.name,
+        "sku": product.sku,
+        "category_id": cat_id,
+        "category": cat_name,
+        "price": float(price_val),
+        "selling_price": float(selling_price_val),
+        "quantity": getattr(product, "quantity", 0) or 0,
+        "unit": unit_val,
+        "min_stock": int(min_stock_val),
+        "created_at": created_at,
+    }
 
 
 # --- احراز هویت و کاربران ---
@@ -107,7 +152,8 @@ def read_users_me(current_user: User = Depends(get_current_user)):
 
 @app.get("/products", response_model=List[ProductResponse])
 def get_products(db: Session = Depends(get_db)):
-    return db.query(Product).all()
+    products = db.query(Product).all()
+    return [_attach_product_response_fields(p, db) for p in products]
 
 
 @app.post(
@@ -125,7 +171,12 @@ def create_product(product_data: ProductCreate, db: Session = Depends(get_db)):
             detail="محصولی با این نام قبلاً ثبت شده است.",
         )
 
-    new_product = Product(**product_data.model_dump())
+    product_dict = product_data.model_dump()
+    new_product = Product(**product_dict)
+
+    if hasattr(new_product, "created_at") and not getattr(new_product, "created_at", None):
+        new_product.created_at = datetime.now(timezone.utc)
+
     try:
         db.add(new_product)
         db.commit()
@@ -136,7 +187,8 @@ def create_product(product_data: ProductCreate, db: Session = Depends(get_db)):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="اطلاعات محصول تکراری یا نامعتبر است.",
         )
-    return new_product
+
+    return _attach_product_response_fields(new_product, db)
 
 
 @app.get("/products/{product_id}", response_model=ProductResponse)
@@ -146,7 +198,7 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="محصول یافت نشد."
         )
-    return product
+    return _attach_product_response_fields(product, db)
 
 
 @app.put("/products/{product_id}", response_model=ProductResponse)
@@ -187,7 +239,7 @@ def update_product(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="اطلاعات محصول نامعتبر است.",
         )
-    return product
+    return _attach_product_response_fields(product, db)
 
 
 @app.delete("/products/{product_id}")
@@ -211,8 +263,6 @@ def delete_product(product_id: int, db: Session = Depends(get_db)):
 
 
 # --- تراکنش‌ها و انبارداری ---
-
-
 @app.post("/transactions", status_code=status.HTTP_201_CREATED)
 def create_stock_movement(
     movement: StockMovementCreate,
@@ -225,34 +275,60 @@ def create_stock_movement(
             status_code=status.HTTP_404_NOT_FOUND, detail="محصول یافت نشد."
         )
 
-    if movement.quantity <= 0:
+    # دریافت ایمن تعداد
+    qty = getattr(movement, "change_qty", None)
+    if qty is None:
+        qty = getattr(movement, "quantity", 0)
+
+    if qty <= 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="تعداد باید بیشتر از صفر باشد.",
         )
 
-    if movement.movement_type == MovementType.OUT:
-        if product.quantity < movement.quantity:
+    # بررسی نوع تراکنش
+    m_type = movement.movement_type
+    type_str = m_type.value if hasattr(m_type, "value") else str(m_type)
+
+    if type_str.upper() in ["OUT", "خروج"]:
+        if product.quantity < qty:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="موجودی انبار کافی نیست.",
             )
-        product.quantity -= movement.quantity
-    elif movement.movement_type == MovementType.IN:
-        product.quantity += movement.quantity
+        product.quantity -= qty
+    elif type_str.upper() in ["IN", "ورود"]:
+        product.quantity += qty
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="نوع تراکنش نامعتبر است.",
         )
 
-    new_transaction = StockMovement(
-        product_id=movement.product_id,
-        quantity=movement.quantity,
-        movement_type=movement.movement_type,
-        notes=movement.notes,
-        user_id=current_user.id,
-    )
+    # ساخت داینامیک آرگومان‌ها فقط بر اساس فیلدهای موجود در مدل StockMovement
+    movement_kwargs = {}
+    
+    if hasattr(StockMovement, "product_id"):
+        movement_kwargs["product_id"] = movement.product_id
+    if hasattr(StockMovement, "movement_type"):
+        movement_kwargs["movement_type"] = movement.movement_type
+    if hasattr(StockMovement, "user_id"):
+        movement_kwargs["user_id"] = current_user.id
+        
+    # ستون‌های مقدار / تعداد
+    if hasattr(StockMovement, "change_qty"):
+        movement_kwargs["change_qty"] = qty
+    if hasattr(StockMovement, "quantity"):
+        movement_kwargs["quantity"] = qty
+
+    # ستون یادداشت یا توضیحات (فقط در صورتی که ستونش در مدل باشد ست می‌شود)
+    note_val = getattr(movement, "notes", None) or getattr(movement, "description", None)
+    if hasattr(StockMovement, "notes"):
+        movement_kwargs["notes"] = note_val
+    elif hasattr(StockMovement, "description"):
+        movement_kwargs["description"] = note_val
+
+    new_transaction = StockMovement(**movement_kwargs)
 
     try:
         db.add(new_transaction)
@@ -269,13 +345,14 @@ def create_stock_movement(
         "message": "تراکنش با موفقیت ثبت شد.",
         "product_id": product.id,
         "new_stock": product.quantity,
-        "transaction_id": new_transaction.id,
+        "transaction_id": getattr(new_transaction, "id", None),
     }
-
 
 @app.get("/inventory/report")
 def get_inventory_report(db: Session = Depends(get_db)):
     products = db.query(Product).all()
+    formatted_products = [_attach_product_response_fields(p, db) for p in products]
+
     total_items = sum(p.quantity for p in products)
     total_value = sum(
         p.quantity * getattr(p, "selling_price", 0) for p in products
@@ -284,7 +361,7 @@ def get_inventory_report(db: Session = Depends(get_db)):
         "total_products": len(products),
         "total_quantity": total_items,
         "total_inventory_value": total_value,
-        "products": products,
+        "products": formatted_products,
     }
 
 
@@ -318,9 +395,7 @@ def export_inventory_csv(db: Session = Depends(get_db)):
             "Content-Disposition": "attachment; filename=inventory_report.csv"
         },
     )
-import csv
-import io
-from fastapi.responses import StreamingResponse
+
 
 @app.get("/export/csv", summary="دانلود خروجی CSV محصولات")
 def export_products_csv():
@@ -340,5 +415,5 @@ def export_products_csv():
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=products_export.csv"}
+        headers={"Content-Disposition": "attachment; filename=products_export.csv"},
     )

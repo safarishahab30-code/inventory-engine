@@ -1,111 +1,73 @@
-# 📦 موتور مدیریت انبارداری (Inventory Engine)
+# 📦 Inventory Engine API
 
-یک سیستم مدیریت انبار و گردش موجودی (CLI) ماژولار، توسعه‌یافته با **Python 3.13** جهت اتوماسیون عملیات انبارداری، پیگیری دقیق تراکنش‌های کالا و انبارگردانی.
-
----
-
-## ✨ ویژگی‌های کلیدی
-- **معماری ماژولار و ساختاریافته:** تفکیک کامل لایه‌های مدل داده (ORM)، منطق تجاری (Business Logic) و رابط کاربری خط فرمان (CLI).
-- **مدیریت هوشمند دیتابیس:** استفاده از **SQLAlchemy 2.0** برای ارتباط ایمن و تراکنش‌های پایدار با پایگاه‌داده SQLite.
-- **تضمین سلامت و اعتبارسنجی داده‌ها:** جلوگیری خودکار از قیمت‌های منفی، موجودی نامعتبر و ورودی‌های خالی پیش از ثبت در دیتابیس.
-- **ردیابی دقیق گردش موجودی (Stock Movements):** ثبت تراکنش‌های ورود (`IN`)، خروج (`OUT`) و تعدیل موجودی (`ADJUSTMENT`) با ثبت دلایل و زمان دقیق.
-- **قوانین سخت‌گیرانه کسری کالا:** جلوگیری در لایه منطق تجاری از منفی شدن موجودی انبار هنگام خروج کالا.
-- **رابط خط فرمان تعاملی:** طراحی مدرن CLI با خروجی‌های خوانا و جدولی در ترمینال با کتابخانه **Rich**.
-- **پایداری بالا:** پوشش کامل توابع و منطق اصلی سیستم با ۱۱ تست خودکار با **Pytest**.
+یک موتور مدیریت انبار سبک، سریع و ماژولار مبتنی بر **FastAPI** و **SQLAlchemy** به همراه احراز هویت امن **JWT (OAuth2)**، گزارش‌گیری تحلیلی موجودی و خروجی زنده CSV.
 
 ---
 
-## 🏗 مدل داده و ارتباط موجودیت‌ها (ERD)
-```mermaid
-erDiagram
-PRODUCT ||--o{ STOCK_MOVEMENT : tracks
-PRODUCT ||--o{ STOCK_BATCH : contains
+## 📸 Interactive API Documentation (Swagger UI)
 
-PRODUCT {
-int id PK
-string sku UK
-string name
-string category
-float price
-float selling_price
-int quantity
-int min_stock
-string barcode
-}
+![Inventory Engine Swagger Documentation](docs/swagger_preview.png)
 
-STOCK_MOVEMENT {
-int id PK
-int product_id FK
-int change_qty
-string movement_type
-string reason
-datetime created_at
-}
+---
 
-STOCK_BATCH {
-int id PK
-int product_id FK
-string batch_number
-int quantity
-datetime expiry_date
-}
-inventory-engine/
-├── inventory_core/       # بسته اصلی و لایه‌های تجاری
-│   ├── models/           # مدل‌های دیتابیس (Product, StockMovement, StockBatch)
-│   ├── crud/             # عملیات پایگاه داده (CRUD)
-│   └── ...
-├── tests/                # تست‌های واحد و یکپارچگی (Pytest)
-│   ├── test_crud.py
-│   ├── test_inventory_logic.py
-│   └── test_validation.py
-├── app_cli.py            # رابط متنی و مدیریت فرمان‌ها
-├── main.py               # فایل اجرایی سیستم
-├── init_db.py            # مقداردهی اولیه پایگاه داده
-└── requirements.txt      # پیش‌نیازهای پروژه
+## ✨ قابلیت‌های کلیدی (Features)
 
-🛠 تکنولوژی‌ها و ابزارها
-زبان: Python 3.13
-پایگاه داده و ORM: SQLite / SQLAlchemy 2.0
-تست خودکار: Pytest 9.x
-رابط خط فرمان: Rich / Typer / Tabulate
-گزارش‌گیری: OpenPyXL / Python-Dateutil
-🚀 راهنمای راه‌اندازی سریع
-۱. دریافت پروژه
-bash
-git clone https://github.com/safarishahab30-code/inventory-engine.git
-cd inventory-engine
-۲. فعال‌سازی محیط مجازی و نصب وابستگی‌ها
-powershell
-# ویندوز (PowerShell)
+- **احراز هویت کامل (Auth):** ثبت‌نام امن کاربر، هشینگ پسورد و تولید توکن معتبر JWT با استاندارد OAuth2 Password Bearer.
+- **مدیریت کالا و دسته‌بندی (Catalog Management):** ایجاد، ویرایش، حذف و کنترل کالاها با شناسه یکتای SKU و دسته‌بندی‌های منحصربه‌فرد.
+- **گردش و ره‌گیری انبار (Stock Movements):** ثبت تراکنش‌های ورود و خروج موجودی و جلوگیری از منفی شدن موجودی کالا در سطح لاجیک.
+- **اعتبارسنجی دقیق داده‌ها (Data Validation):** اعتبارسنجی صفر تا صد ورودی‌ها و خروجی‌ها با مدل‌های Pydantic v2.
+- **گزارش‌گیری و خروجی (Reporting & Export):** 
+  - گزارش کالاها با وضعیت موجودی بحرانی (Reorder Alert)
+  - گزارش تحلیلی کل انبار
+  - تولید و استریم زنده فایل **CSV / Excel** محصولات
+- **تست‌های خودکار جامع (Automated Testing):** پوشش کامل ۱۷ سناریوی تست شامل یونیت‌تست‌های دیتابیس و تست یکپارچه سراسری (End-to-End) با **Pytest**.
+
+---
+
+## 🛠 تکنولوژی‌ها و ابزارها (Tech Stack)
+
+- **زبان:** Python 3.13+
+- **فریم‌ورک وب:** FastAPI
+- **دیتابیس و ORM:** SQLite / SQLAlchemy
+- **اعتبارسنجی:** Pydantic
+- **امنیت:** Passlib (Bcrypt), Python-JOSE (JWT)
+- **تست‌ها:** Pytest, AnyIO, FastAPI TestClient
+- **سرور:** Uvicorn
+
+---
+
+## 🚀 راهنمای نصب و راه‌اندازی (Quick Start)
+
+### ۱. فعال‌سازی محیط مجازی و نصب وابستگی‌ها
+```bash
 python -m venv venv
-.\venv\Scripts\Activate.ps1
+# Windows:
+.\venv\Scripts\activate
+# Linux/Mac:
+source venv/bin/activate
 
 pip install -r requirements.txt
-۳. آماده‌سازی دیتابیس و اجرا
-powershell
-python init_db.py
-python main.py
-🧪 نتایج تست‌های خودکار (Pytest Suite)
-اجرای ۱۱ تست پایدار پوشش‌دهنده عملیات CRUD، منطق انبار و اعتبارسنجی‌ها:
+۲. اجرای تست‌های خودکار (Pytest)
+برای اطمینان از صحت کارکرد تمامی ماژول‌ها و تست‌های یکپارچه:
 
 bash
-$env:PYTHONPATH="."
-pytest tests/ -v
+pytest -v
+۳. اجرای سرور توسعه (Uvicorn)
+bash
+uvicorn web_server:app --reload --port 8000
+سپس وارد مرورگر شده و مستندات تعاملی را مشاهده کنید:
+
+Swagger UI: http://127.0.0.1:8000/docs
+ReDoc: http://127.0.0.1:8000/redoc
 text
-rootdir: C:\webscrapper\inventory-engine
-configfile: pytest.ini
-collected 11 items
 
-tests/test_crud.py::test_create_and_get_product PASSED                     [  9%]
-tests/test_crud.py::test_update_product_quantity PASSED                    [ 18%]
-tests/test_crud.py::test_update_missing_product_returns_none PASSED        [ 27%]
-tests/test_crud.py::test_delete_product PASSED                             [ 36%]
-tests/test_crud.py::test_delete_missing_product_returns_false PASSED       [ 45%]
-tests/test_inventory_logic.py::test_add_stock_increases_product_quantity PASSED [ 54%]
-tests/test_inventory_logic.py::test_record_stock_movement_in_and_out PASSED     [ 63%]
-tests/test_inventory_logic.py::test_record_stock_movement_negative_stock_prevented PASSED [ 72%]
-tests/test_validation.py::test_create_product_with_negative_price PASSED    [ 81%]
-tests/test_validation.py::test_create_product_with_negative_quantity PASSED [ 90%]
-tests/test_validation.py::test_create_product_with_empty_name PASSED       [100%]
+---
 
-============================== 11 passed in 0.06s ===============================
+### گام سوم: ثبت در گیت (Git Commit & Push)
+
+حالا در ترمینال دستورات زیر را بزن تا هم تصویر و هم فایل توضیحات در گیت ثبت شوند:
+
+```bash
+git add .
+git commit -m "docs: add swagger screenshot and complete professional README"
+git push
